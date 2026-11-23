@@ -13,5 +13,9 @@ dependencies:
   # 放宽到 ^,让组件管理器在 IDF 6 上挑到兼容版本
   esp_lvgl_port: "^2.7.2"
   lvgl/lvgl: "^9.2.0"
+  # cJSON for retained network-driven apps
+  espressif/cjson: "^1.7.18"
+  # ES7210/ES8311 audio path for Audio, Focus, and Capsules
+  espressif/esp_codec_dev: "^1.3.1"
   # JPEG 解码(图片表盘):tjpgd 封装,解到 PSRAM 的 RGB565 缓冲
   espressif/esp_jpeg: "^1.1.0"

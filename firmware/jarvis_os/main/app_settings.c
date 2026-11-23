@@ -1,5 +1,6 @@
 // One setting per detail. The list scrolls; adjustment screens stay centered on the round display.
 #include "control_ui.h"
+#include "demo_mode.h"
 #include "settings.h"
 #include "watchface.h"
 #include "watchface_picker.h"
@@ -242,3 +243,42 @@ static void settings_exit(void) {
 }
 static void settings_tick(void) {if(s_page==SETTINGS_FACE)watchface_picker_refresh(&s_face_picker);}
 const app_t app_settings={.name="settings",.color=COL_TXT,.enter=settings_enter,.tick=settings_tick,.exit=settings_exit,.back=settings_back,.tick_period_ms=1000};
+
+// Demo mode shows the current settings as a read-only page; it never installs the live settings callbacks.
+static void demo_settings_enter(lv_obj_t *parent,unsigned variant) {
+    (void)variant;
+    launcher_set_title(tr_app_name("settings"));
+    lv_obj_t *panel=control_surface(parent,0,0,466,466);
+    lv_obj_t *list=control_surface(panel,94,110,278,298);
+    ui_obj_set_scrollable(list,true);lv_obj_set_scroll_dir(list,LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(list,LV_SCROLLBAR_MODE_OFF);
+    lv_obj_set_flex_flow(list,LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(list,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_ver(list,14,0);lv_obj_set_style_pad_row(list,16,0);
+    char brightness[16];snprintf(brightness,sizeof brightness,"%d%%",settings_brightness()*100/255);
+    const struct {int page;const char *title,*detail;} rows[]={
+        {SETTINGS_BRIGHTNESS,word("亮度","Brightness"),brightness},
+        {SETTINGS_FACE,word("表盘","Watch face"),watchface_name(watchface_selected())},
+        {SETTINGS_AOD,word("常显","Always-on"),tr(settings_idle_mode()==IDLE_AOD?S_ON:S_OFF)},
+        {SETTINGS_LANG,word("语言","Language"),settings_lang()?"中文":"English"},
+        {SETTINGS_ABOUT,word("关于本机","About"),"JARVIS OS"}
+    };
+    for(unsigned i=0;i<sizeof rows/sizeof rows[0];++i) {
+        lv_obj_t *row=control_surface(list,0,0,278,88);
+        ui_obj_set_clickable(row,false);
+        if(rows[i].page==SETTINGS_ABOUT) {
+            lv_obj_t *logo=identity_logo_create(row,36);if(logo)lv_obj_set_pos(logo,0,26);
+        } else home_icon(row,rows[i].page,0,25);
+        control_label(row,rows[i].title,&font_location_24,52,10,206,CONTROL_WHITE);
+        control_label(row,rows[i].detail,control_small_font(),52,46,206,0x8b9398);
+        home_icon(row,-1,261,29);
+        if(i+1<sizeof rows/sizeof rows[0]) {
+            lv_obj_t *line=control_surface(row,52,87,220,1);
+            ui_obj_set_clickable(line,false);lv_obj_set_style_bg_opa(line,LV_OPA_COVER,0);
+            lv_obj_set_style_bg_color(line,lv_color_hex(0x202629),0);
+        }
+    }
+    lv_obj_update_layout(list);
+}
+static void demo_settings_exit(void) {}
+const demo_page_t demo_settings={.count=1,.enter=demo_settings_enter,.exit=demo_settings_exit};

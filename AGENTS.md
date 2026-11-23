@@ -8,9 +8,10 @@
 - iOS App：`apps/ios/moto-gps/`。
 - Node.js 与 Cloudflare Worker 网关：`services/moto-gps-gateway/`。
 - BLE、坐标、导航核心、UI 和离线地图共享代码：`packages/moto-gps/shared/`。
-- 三个仅用于本地开发的调试工具：`tools/debug/jarvis-geektwin/`、`tools/debug/moto-gps-simulator/` 和 `tools/debug/jarvis-screen-viewer/`。
+- 三个仅用于本地开发的调试工具：`tools/debug/jarvis-geektwin/`、`tools/debug/moto-gps-simulator/` 和 `tools/debug/jarvis-screen-viewer/`；Codex Mac bridge 位于 `tools/codex_bridge/`。
 - 项目名与正式固件名固定为 `Jarvis_OS`。只生成一个发布固件，不维护 stable/beta 两个产品镜像。
-- Android App、独立 Moto GPS ESP 固件、产品网站、OTA、旧 Codex/Travel/音频等 app 不属于当前产品。
+- 只从默认固件移除 Mouse、Twin、Level、Maze、Fluid、Answers、Zodiac、Merit、Pixels、Stocks 和 OTA。其余旧 Jarvis 应用、Codex 与表盘均保留；Travel 速度/航向页与 MOTO GPS 导航页并存。
+- Android App、独立 Moto GPS ESP 固件和产品网站不属于当前产品。
 - `Jarvis_OS/UPSTREAM_README.md` 与英文版是保留的 soRound_os 历史说明；当前使用说明以根目录文档为准。
 - 当前设计以根目录 `design.md` 为准。旧设计与实施记录放在 `docs/design/history/`、`docs/plans/`，不得当成当前代码行为。
 
@@ -20,7 +21,7 @@
 - 固件页面遵循 `app_t` 生命周期；页面遮挡时维护 visibility、tick 暂停/恢复和退出清理语义。
 - UI 保持 466 × 466 圆屏安全区和 soRound_os 黑、白、灰、红视觉约定。
 - BLE 输入需校验帧长度、序号、连接会话和消息载荷；断连或超时后清除旧导航状态。
-- iOS 是定位、路线、地图和服务端请求端；固件不连接 Wi-Fi 或外部导航服务。
+- iOS 是定位、路线、地图和导航服务请求端；固件可通过 Wi-Fi 提供 Weather/Codex 等保留功能，不直接请求导航服务。
 - Worker 密钥只用 Wrangler Secret/Cloudflare 控制台配置，不写进代码、`wrangler.jsonc` 的 vars、日志或文档。
 - 不要直接修改被忽略的 `managed_components/`、`build/`、本机 `sdkconfig` 或 `.toolchain/` 来留下不可复现的改动。组件依赖变更写入 `idf_component.yml`，并更新受版本控制的 `dependencies.lock`。
 - 改分区、NVS 格式、BLE 配对持久化或录音存储前，确认已有用户配置和录音兼容性，并给出备份/迁移方案。本项目当前设备刷写只覆盖活动 app 槽。

@@ -28,10 +28,10 @@ class MotionHeadingFusion {
     if (!usable_fix || !std::isfinite(phone_heading_deg)) {
       return;
     }
-    // Hysteresis on the phone-reported speed decides whether the bike is
-    // parked.  While parked, gyro integration is frozen: the QMI8658 zero
-    // offset (a few dps before calibration, worsened by engine vibration)
-    // otherwise leaks through the deadband and spins the heading in circles.
+    // Keep the original course threshold for both GPS anchoring and leaving
+    // the parked state. While parked, gyro integration is frozen because the
+    // QMI8658 zero offset otherwise leaks through the deadband and spins the
+    // heading.
     if (std::isfinite(speed_mps)) {
       if (speed_mps >= kCourseAnchorSpeedMps) {
         stationary_ = false;
@@ -64,21 +64,19 @@ class MotionHeadingFusion {
   }
 
   // yaw_rate_dps is positive for increasing compass heading (clockwise).
-  // Returns true when a new display heading is available.
+  // Returns true when a new display heading is available. Until a valid phone
+  // course establishes north, integrating the gyro from an arbitrary zero
+  // would turn sensor bias into a heading that drifts while the device rests.
   bool integrate(float yaw_rate_dps, std::uint64_t sample_ms) noexcept {
     if (!std::isfinite(yaw_rate_dps)) {
       return false;
     }
-    if (stationary_) {
+    if (!has_phone_reference_ || stationary_) {
       // Parked: hold the heading exactly. Keep last_sample_ms_ untouched so
-      // the first sample after pulling away only sees a normal-rate gap.
+      // the first sample after pulling away only sees a normal-rate gap. The
+      // same hold applies before the first phone reference because this sensor
+      // has no magnetometer to establish an absolute heading on its own.
       return false;
-    }
-    if (!initialized_) {
-      // Relative motion remains useful before the first trustworthy course;
-      // zero degrees is explicitly just a temporary local reference.
-      initialized_ = true;
-      heading_deg_ = 0.0F;
     }
     if (last_sample_ms_ == 0) {
       last_sample_ms_ = sample_ms;

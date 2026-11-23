@@ -1,5 +1,7 @@
 # Jarvis_OS MOTO GPS 整合设计
 
+> 状态：本设计的“移除 OTA 和其他旧应用”范围已被用户在 2026-11-23 修正。当前只移除 Mouse、Twin、Level、Maze、Fluid、Answers、Zodiac、Merit、Pixels、Stocks 与 OTA；Codex、Travel、天气、音频等其余 Jarvis 功能继续保留。此文件保留为历史记录，当前范围见根目录 `PRODUCT.md` 和 `design.md`。
+
 设计日期：2026-11-16
 状态：用户已确认产品范围与统一命名。
 

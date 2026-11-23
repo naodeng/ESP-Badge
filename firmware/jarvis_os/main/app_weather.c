@@ -9,6 +9,7 @@
 #include "lvgl_compat.h"
 #include "weather_locations.h"
 #include "weather_location_ui.h"
+#include "wifi_service.h"
 #include "esp_http_client.h"
 #include "esp_crt_bundle.h"
 #include "network_http.h"

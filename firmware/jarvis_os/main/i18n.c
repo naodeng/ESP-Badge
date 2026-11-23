@@ -110,7 +110,7 @@ static const char *const TXT[S__COUNT][2] = {
     [S_3DICE]         = { "3 dice",                     "3 颗" },
 };
 
-/* 启动器 app 名(en → zh;不在表里 = 保留英文,如 WiFi/I2C/twin/OTA 专名) */
+/* 启动器 app 名(en → zh;不在表里 = 保留英文,如 WiFi/I2C 专名) */
 static const char *const APP_ZH[][2] = {
     { "System",    "系统" },
     { "weather",   "天气" },
@@ -134,6 +134,7 @@ static const char *const APP_ZH[][2] = {
     { "Stocks", "股票" },
     { "Mimi", "小咪" },
     { "Codex", "Codex" },
+    { "Travel", "出行" },
 };
 
 const char *tr(str_id_t id) {

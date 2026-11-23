@@ -41,8 +41,23 @@ typedef struct {
     bool keep_screen_alive;           // Keep a transport-owned view tree alive in background
 } app_t;
 
+extern const app_t app_wifi;
+extern const app_t app_i2c;
+extern const app_t app_sys;
+extern const app_t app_weather;
+extern const app_t app_calendar;
+extern const app_t app_countdown;
+extern const app_t app_stopwatch;
 extern const app_t app_settings;   // 分类入口,子页返回上一级
+extern const app_t app_audio;
+extern const app_t app_dice;
+extern const app_t app_garden;
+extern const app_t app_focus;
+extern const app_t app_capsules;
 extern const app_t app_watchfaces;
+extern const app_t app_mimi;
+extern const app_t app_codex;
+extern const app_t app_travel;
 extern const app_t app_moto_gps;
 extern const app_t *const APPS[];
 extern const int APP_COUNT;
@@ -55,3 +70,9 @@ void launcher_set_app_fullscreen(bool fullscreen); // App独占圆屏，退出�
 
 bool launcher_app_visible(void);    // 当前 app 没被锁屏/快捷面板遮挡
 bool launcher_home_visible(void);   // 启动器首页可见且未被锁屏/快捷面板遮挡
+bool launcher_demo_active(void);
+bool app_codex_next_page(void);
+
+// 天气数据由 app_weather 持有，也供天气表盘读取。
+void weather_poll(void);
+bool weather_cached(int *temp, int *lo, int *hi, int *code, int *hum);

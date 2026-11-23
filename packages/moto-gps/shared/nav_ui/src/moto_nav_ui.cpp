@@ -539,15 +539,16 @@ void install_interaction_wake(lv_obj_t *object) {
     }
 }
 
-void install_gesture_bubble(lv_obj_t *object) {
+void install_input_bubble(lv_obj_t *object) {
     if(object == nullptr) return;
     const std::uint32_t child_count = lv_obj_get_child_count(object);
     for(std::uint32_t index = 0; index < child_count; ++index) {
         lv_obj_t *child = lv_obj_get_child(object, static_cast<int32_t>(index));
-        // Keep ui.screen as the terminal receiver; bubbling it would move the
-        // gesture target past the screen before its page-turn handler runs.
+        // Forward both slow-swipe press/release samples and LVGL gestures to
+        // ui.screen; keep the screen itself as the terminal event receiver.
+        lv_obj_set_flag(child, LV_OBJ_FLAG_EVENT_BUBBLE, true);
         lv_obj_set_gesture_bubble(child, true);
-        install_gesture_bubble(child);
+        install_input_bubble(child);
     }
 }
 
@@ -2001,14 +2002,16 @@ void create_music_page() {
 
     ui.music_title = make_label(page, &s_music_title_font, kWhite, "NIGHT RIDE");
     lv_obj_set_width(ui.music_title, px(260));
+    lv_obj_set_height(ui.music_title, px(26));
     lv_obj_set_style_text_align(ui.music_title, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(ui.music_title, LV_LABEL_LONG_DOT);
     lv_obj_align(ui.music_title, LV_ALIGN_TOP_MID, 0, px(190));
     ui.music_artist = make_label(page, &s_music_artist_font, kQuiet, "PHONE NOW PLAYING");
     lv_obj_set_width(ui.music_artist, px(260));
+    lv_obj_set_height(ui.music_artist, px(22));
     lv_obj_set_style_text_align(ui.music_artist, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(ui.music_artist, LV_LABEL_LONG_DOT);
-    lv_obj_align(ui.music_artist, LV_ALIGN_TOP_MID, 0, px(216));
+    lv_obj_align(ui.music_artist, LV_ALIGN_TOP_MID, 0, px(225));
 
     static const char *labels[4] = {"<<", ">", ">>", "LIKE"};
     static const int positions[4][3] = {
@@ -2214,7 +2217,7 @@ extern "C" void moto_nav_ui_create_in(lv_obj_t *screen,
     install_interaction_wake(ui.screen);
     // Compass labels and ticks can become the gesture target. Bubble swipes
     // from every child so a page turn works from the whole circular display.
-    install_gesture_bubble(ui.screen);
+    install_input_bubble(ui.screen);
 
     moto_music_state_t initial_music = {
         "APPLE MUSIC", "NIGHT RIDE", "PHONE NOW PLAYING", 1, 1, 0, 0,

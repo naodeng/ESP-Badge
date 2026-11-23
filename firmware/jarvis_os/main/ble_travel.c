@@ -9,6 +9,7 @@
 #include <string.h>
 
 static const char *TAG="ble_travel";
+extern void app_moto_gps_suspend_ble(void);
 #define DEVICE_NAME "JarvisTravel"
 static const ble_uuid128_t SVC_UUID=BLE_UUID128_INIT(
     0x00,0x13,0xcd,0x34,0xc0,0x51,0x2e,0x9d,0x8a,0x4f,0x91,0x2c,0x01,0x90,0x3a,0x7f);
@@ -86,8 +87,9 @@ static void advertise_epoch(void){
 }
 static void start_advertising(void){advertise_epoch();}
 bool ble_travel_start(void){
+    app_moto_gps_suspend_ble();
+    if(ble_core_set_device_name(DEVICE_NAME)!=0){ESP_LOGE(TAG,"device name setup failed");return false;}
     portENTER_CRITICAL(&s_mux);if(s_active){portEXIT_CRITICAL(&s_mux);return true;}s_active=true;++s_epoch;travel_data_reset(&s_data);s_running=true;portEXIT_CRITICAL(&s_mux);
-    ble_svc_gap_device_name_set(DEVICE_NAME);
     if(!ble_core_start(travel_sync)){
         portENTER_CRITICAL(&s_mux);s_active=false;s_running=false;portEXIT_CRITICAL(&s_mux);return false;
     }

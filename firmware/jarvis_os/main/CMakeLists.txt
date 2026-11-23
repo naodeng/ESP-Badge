@@ -3,6 +3,7 @@ set(MOTO_SHARED_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../../packages/moto-gps/share
 idf_component_register(
     SRCS
         "main.c"
+        "demo_mode.c"
         "display.c"
         "screen_mirror.c"
         "launcher.c"
@@ -42,14 +43,61 @@ idf_component_register(
         "identity_ui.c"
         "font_identity.c"
         "startup.c"
+        "ui_list.c"
         "settings.c"
         "ui_persistence.c"
         "app_settings.c"
         "app_watchfaces.c"
         "watchface_picker.c"
+        "app_wifi.c"
+        "app_i2c.c"
+        "app_sys.c"
+        "app_weather.c"
+        "weather_ui.c"
         "weather_artwork.c"
+        "font_weather_16.c"
+        "font_weather_20.c"
+        "weather_data.c"
+        "weather_details.c"
+        "font_weather_details.c"
+        "weather_locations.c"
+        "weather_locations_data.c"
+        "weather_location_ui.c"
         "weather_frame.c"
         "weather_refresh.c"
+        "app_audio.c"
+        "audio_mic.c"
+        "audio_out.c"
+        "audio_bus.c"
+        "app_calendar.c"
+        "app_countdown.c"
+        "app_stopwatch.c"
+        "app_dice.c"
+        "font_coin.c"
+        "network_http.c"
+        "app_garden.c"
+        "garden_state.c"
+        "app_focus.c"
+        "focus_state.c"
+        "app_capsules.c"
+        "capsule_store.c"
+        "capsule_recorder.c"
+        "app_mimi.c"
+        "mimi_pet.c"
+        "mimi_motion.c"
+        "font_mimi.c"
+        "mimi_assets.c"
+        "mimi_prepare.c"
+        "mimi_pipeline.c"
+        "mimi_render.c"
+        "app_codex.c"
+        "codex_client.c"
+        "codex_data.c"
+        "font_codex_cn16.c"
+        "app_travel.c"
+        "ble_core.c"
+        "ble_travel.c"
+        "travel_data.c"
         "img_store.c"
         "resource_store.c"
         "rtc.c"
@@ -77,6 +125,7 @@ idf_component_register(
         esp_driver_i2c
         esp_driver_gpio
         esp_driver_usb_serial_jtag
+        esp_driver_i2s
         esp_lvgl_port
         nvs_flash
         esp_app_format
@@ -86,10 +135,19 @@ idf_component_register(
         esp_hw_support
         esp_system
         esp_common
+        esp_wifi
+        esp_netif
+        esp_event
+        lwip
         bt
+        esp_http_client
+        esp-tls
+        mbedtls
         fatfs
         esp_jpeg
+        esp_codec_dev
         wear_levelling
+        espressif__cjson
 )
 
 # Keep raw-image generation available to developers, but never include it in

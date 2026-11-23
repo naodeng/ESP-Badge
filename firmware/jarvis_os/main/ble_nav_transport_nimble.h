@@ -30,6 +30,10 @@ class BleNavTransport {
                      LinkCallback link_callback,
                      void* context) noexcept;
   esp_err_t start();
+  esp_err_t resume();
+  void suspend();
+  int count_gatt_service();
+  int add_gatt_service();
   bool send_message(const moto::ble::Message& message,
                     std::uint8_t frame_flags = 0);
 
@@ -76,12 +80,9 @@ class BleNavTransport {
                          ble_gatt_access_ctxt* context,
                          void* argument);
   static int gap_event(ble_gap_event* event, void* argument);
-  static void host_reset(int reason);
-  static void host_sync();
-  static void host_task(void* argument);
+  static void host_sync(std::uint8_t own_address_type);
   static void rx_task(void* argument);
 
-  int register_gatt_service();
   void advertise();
   void run_rx_worker();
   void note_link(bool active);
@@ -123,6 +124,7 @@ class BleNavTransport {
   std::atomic<bool> connected_{false};
   std::atomic<bool> encrypted_{false};
   std::atomic<bool> subscribed_{false};
+  std::atomic<bool> advertising_enabled_{false};
   std::uint8_t own_address_type_ = 0;
   std::uint16_t last_rx_ack_sequence_ = 0;
   std::uint16_t last_rx_ack_command_id_ = 0;

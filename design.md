@@ -6,11 +6,11 @@
 
 | 层 | 职责 | 主要目录 |
 |---|---|---|
-| 圆屏固件 | 启动、锁屏/表盘、设置、触摸和按键、IMU、Moto GPS UI 与 BLE | `firmware/jarvis_os/` |
+| 圆屏固件 | 启动、锁屏/表盘、保留的 Jarvis 应用、设置、Wi-Fi、触摸和按键、IMU、Travel、Moto GPS UI 与 BLE | `firmware/jarvis_os/` |
 | iOS App | 定位、地点搜索、路线/地图、离线缓存、媒体控制、BLE 外设连接 | `apps/ios/moto-gps/` |
 | 网关服务 | 搜索、路线、城市、地图瓦片代理与缓存 | `services/moto-gps-gateway/` |
 | 共享协议与导航 | BLE 帧、坐标、导航状态机、Presenter/UI 和地图数据 | `packages/moto-gps/shared/` |
-| 调试 | 圆屏/IMU BLE 调试器、Moto GPS 浏览器模拟器与 USB 实屏预览 | `tools/debug/` |
+| 调试 | 圆屏/IMU BLE 调试器、Moto GPS 浏览器模拟器、USB 实屏预览与 Codex Mac bridge | `tools/` |
 
 ```mermaid
 flowchart LR
@@ -24,14 +24,16 @@ flowchart LR
     SHARED -. "编译/集成" .-> FW
 ```
 
-固件不连接地图网关或 Wi-Fi。iOS App 负责联网、路线规划与地图下载，再经 BLE 发送设备显示所需状态；共享协议用于保持两端消息格式与导航状态一致。
+固件不连接地图网关。iOS App 负责路线规划与地图下载，再经 BLE 发送设备显示所需状态；固件 Wi-Fi 由 Weather/Codex 等保留功能使用。
 
 ## 固件模块和生命周期
 
 - `main/main.c` 执行 NVS、时钟、显示、输入、电源和设备传感器初始化，并启动启动界面。
-- `main/launcher.c` 注册当前固件应用：设置、表盘和 MOTO GPS。固件中不登记 OTA、Web 或旧 Codex/Travel 应用。
+- `main/launcher.c` 注册 17 个保留的旧 Jarvis 应用（其中包含 Travel）和新增的 MOTO GPS 导航页，共 18 个入口。
+- `main/main.c` 启动 Wi-Fi 服务，供 Weather 和 Codex 使用；Codex 的 Mac bridge 位于 `tools/codex_bridge/`。
 - 应用沿用 `app_t` 生命周期，页面进入、遮挡、恢复和退出应维护 timer、触摸可见性及资源释放。
 - `main/app_moto_gps.cpp` 管理导航 Presenter、UI、设备 IMU 航向辅助与 BLE 传输。
+- `main/ble_core.c` 只初始化一次 NimBLE host，并注册 Travel 与 MOTO GPS GATT 服务；两个页面各自接管同步回调和广播。
 - `main/ble_nav_transport_nimble.cpp` 提供 Jarvis_OS 的 MOTO GATT 服务；协议状态机、坐标、Presenter 和导航 UI 复用 `packages/moto-gps/shared/`。
 - 显示目标为 466 × 466 圆屏。重要文字和触控目标须落在可视安全区域，保持黑底、白灰文字与红色强调。
 
@@ -61,6 +63,6 @@ flowchart LR
 ## 历史保留与验证
 
 - `Jarvis_OS/UPSTREAM.md`、`Jarvis_OS/UPSTREAM_README.md` 和英文版说明是 soRound_os 来源/历史材料，保留其原位置。
-- 旧实现按来源和许可要求放入 `archive/legacy-jarvis/`，不纳入当前固件 CMake 源文件或发布包。
+- Mouse、Twin、Level、Maze、Fluid、Answers、Zodiac、Merit、Pixels 和 Stocks 不纳入当前固件 CMake 源文件；OTA 应用和升级入口也不纳入默认固件。其他旧 Jarvis 应用保持构建和注册。
 - 固件构建、iOS 开发、Worker 部署和真机调试分别见 `docs/development/`、`docs/deployment/` 与 `docs/debugging/`。
 - 主机/模拟器构建通过不代表已验证 iPhone BLE、后台定位、地图服务、触摸、休眠或音乐控制。

@@ -12,7 +12,7 @@ static const chapter_t chapters[] = {
     {&app_watchfaces,&demo_watchfaces}, {&app_wifi,&demo_wifi}, {&app_i2c,&demo_i2c},
     {&app_sys,&demo_sys}, {&app_weather,&demo_weather}, {&app_calendar,&demo_calendar},
     {&app_countdown,&demo_countdown}, {&app_stopwatch,&demo_stopwatch}, {&app_settings,&demo_settings},
-    {&app_ota,&demo_ota}, {&app_audio,&demo_audio}, {&app_dice,&demo_dice},
+    {&app_audio,&demo_audio}, {&app_dice,&demo_dice},
     {&app_garden,&demo_garden}, {&app_focus,&demo_focus}, {&app_capsules,&demo_capsules}
 };
 enum { HOLD_MS=6500, FACE_MS=3500, PANEL_MS=3000 };

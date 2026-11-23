@@ -55,20 +55,15 @@ static void watchface_touch_cb(lv_event_t *event) {
         return;
     }
     if (code == LV_EVENT_RELEASED) {
+        lv_point_t end = {0};
+        const bool deliberate_up_swipe = s_locked && input != NULL && s_unlock_tracking &&
+            (s_unlock_start.y >= UNLOCK_SWIPE_START_Y);
+        if (input != NULL) lv_indev_get_point(input, &end);
+        const bool unlock = deliberate_up_swipe &&
+            s_unlock_start.y - end.y >= UNLOCK_SWIPE_MIN_PX;
         s_unlock_tracking = false;
+        if (unlock) lock_set(false);
         return;
-    }
-    if (code != LV_EVENT_GESTURE || input == NULL || !s_unlock_tracking) return;
-
-    lv_point_t end;
-    lv_indev_get_point(input, &end);
-    const bool deliberate_up_swipe = s_unlock_tracking &&
-        s_unlock_start.y >= UNLOCK_SWIPE_START_Y &&
-        s_unlock_start.y - end.y >= UNLOCK_SWIPE_MIN_PX;
-    if (s_locked && deliberate_up_swipe &&
-        lv_indev_get_gesture_dir(input) == LV_DIR_TOP) {
-        s_unlock_tracking = false;
-        lock_set(false);
     }
 }
 
@@ -106,8 +101,6 @@ bool lock_init(void) {
                         LV_EVENT_PRESSED, NULL);
     lv_obj_add_event_cb(watchface_root(), watchface_touch_cb,
                         LV_EVENT_RELEASED, NULL);
-    lv_obj_add_event_cb(watchface_root(), watchface_touch_cb,
-                        LV_EVENT_GESTURE, NULL);
 
     buttons_init();
     lv_timer_t *buttons=lv_timer_create(button_cb,20,NULL);

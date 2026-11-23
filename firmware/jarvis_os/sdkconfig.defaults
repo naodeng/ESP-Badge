@@ -33,10 +33,8 @@ CONFIG_FREERTOS_HZ=1000
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 
-# Moto GPS 使用 iPhone 的 BLE 连接和网关访问；应用不初始化 Wi-Fi 或 HTTP 客户端。
-# ESP32-S3 的 IDF Kconfig 会默认选中 Wi-Fi 硬件支持符号；发布固件不依赖 esp_wifi 组件。
-# HTTP/TLS、地图缓存和服务密钥只属于手机 App 与 Cloudflare Worker。
-CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=n
+# 保留 Jarvis 天气等旧应用的 HTTPS 请求；Moto GPS 的定位与导航服务仍由 iPhone 提供。
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
 
 # LVGL
 # 刷新周期 20ms(50fps):滑块/开关/滚动等小面积 UI 动画更跟手(默认 33ms=30fps)。

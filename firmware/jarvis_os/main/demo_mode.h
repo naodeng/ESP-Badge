@@ -13,10 +13,9 @@ typedef struct {
 
 extern const app_t app_demo;
 extern const demo_page_t demo_wifi, demo_i2c, demo_sys, demo_weather, demo_calendar;
-extern const demo_page_t demo_countdown, demo_stopwatch, demo_settings, demo_ota;
-extern const demo_page_t demo_audio, demo_level, demo_maze, demo_fluid, demo_dice;
-extern const demo_page_t demo_mouse, demo_twin, demo_answers, demo_zodiac, demo_merit;
-extern const demo_page_t demo_pixels, demo_garden, demo_focus, demo_capsules, demo_watchfaces;
+extern const demo_page_t demo_countdown, demo_stopwatch, demo_settings;
+extern const demo_page_t demo_audio, demo_dice;
+extern const demo_page_t demo_garden, demo_focus, demo_capsules, demo_watchfaces;
 
 // 由设置事件异步进入；所有接口仅在LVGL任务/锁内调用。/ Enter after event dispatch, under the LVGL lock.
 void launcher_start_demo(void);

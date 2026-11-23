@@ -15,11 +15,12 @@
 #include <stdio.h>
 #include <string.h>
 
-#define MIRROR_SLOT_COUNT 12u
+#define MIRROR_SLOT_COUNT 16u
 #define MIRROR_MAX_ROWS 40u
 #define MIRROR_SLOT_BYTES (LCD_H_RES * MIRROR_MAX_ROWS * 2u)
 #define MIRROR_ENCODED_MAX_BYTES (MIRROR_SLOT_BYTES + (((MIRROR_SLOT_BYTES / 2u) + 127u) / 128u) + 1u)
 #define MIRROR_LOG_CHUNK_BYTES 360u
+#define MIRROR_MIN_FRAME_INTERVAL_US (100000LL)
 #define MIRROR_END_SLOT UINT8_MAX
 #define MIRROR_CLIENT_TIMEOUT_US (6000000LL)
 
@@ -41,6 +42,7 @@ typedef struct {
     uint32_t frame;
     uint16_t rectangle_count;
     bool keyframe_start;
+    bool keyframe_end;
     bool dropped;
 } mirror_item_t;
 
@@ -52,13 +54,20 @@ static lv_display_t *s_display;
 static volatile bool s_active;
 static volatile bool s_ready;
 static volatile bool s_resync_pending;
+static volatile bool s_keyframe_inflight;
+static volatile bool s_has_keyframe;
 static volatile int64_t s_last_client_us;
 static volatile uint32_t s_unreported_drops;
 static volatile uint32_t s_tx_generation;
 static uint32_t s_current_frame;
+static uint32_t s_keyframe_frame;
 static uint16_t s_current_rectangle;
 static bool s_keyframe_pending;
+static bool s_current_frame_keyframe;
+static bool s_current_frame_decided;
+static bool s_capture_current_frame;
 static bool s_current_frame_dropped;
+static int64_t s_last_capture_us;
 
 static const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -187,11 +196,12 @@ static void send_slot(const mirror_slot_t *slot, uint32_t generation)
     }
 }
 
-static void send_frame_end(const mirror_item_t *item)
+static bool send_frame_end(const mirror_item_t *item)
 {
-    if(!can_send(item->generation)) return;
+    if(!can_send(item->generation)) return false;
     ESP_LOGI(TAG, "MIRROR|E|%u|%u|%u", (unsigned)item->frame,
              (unsigned)item->rectangle_count, item->dropped ? 1u : 0u);
+    return true;
 }
 
 static void schedule_resync(bool report_drop)
@@ -211,6 +221,8 @@ static void stop_stream(void)
     __atomic_store_n(&s_active, false, __ATOMIC_RELEASE);
     __atomic_add_fetch(&s_tx_generation, 1u, __ATOMIC_RELAXED);
     __atomic_store_n(&s_resync_pending, false, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_keyframe_inflight, false, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_has_keyframe, false, __ATOMIC_RELEASE);
     portEXIT_CRITICAL(&s_resync_mux);
 }
 
@@ -233,7 +245,12 @@ static bool request_full_refresh(void)
     drain_pending_queue();
     s_current_rectangle = 0;
     s_current_frame_dropped = false;
+    s_current_frame_keyframe = false;
+    s_current_frame_decided = false;
+    s_capture_current_frame = false;
     s_keyframe_pending = true;
+    __atomic_store_n(&s_keyframe_inflight, false, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_has_keyframe, false, __ATOMIC_RELEASE);
     lv_obj_invalidate(lv_screen_active());
     lv_obj_invalidate(lv_layer_top());
     portENTER_CRITICAL(&s_resync_mux);
@@ -241,6 +258,16 @@ static bool request_full_refresh(void)
     portEXIT_CRITICAL(&s_resync_mux);
     lvgl_port_unlock();
     return true;
+}
+
+static void finish_current_frame(void)
+{
+    ++s_current_frame;
+    s_current_rectangle = 0;
+    s_current_frame_dropped = false;
+    s_current_frame_keyframe = false;
+    s_current_frame_decided = false;
+    s_capture_current_frame = false;
 }
 
 static void mirror_tx_task(void *arg)
@@ -256,7 +283,15 @@ static void mirror_tx_task(void *arg)
             if(!request_full_refresh()) vTaskDelay(pdMS_TO_TICKS(100));
         } else if(xQueueReceive(s_pending, &item, pdMS_TO_TICKS(100)) == pdTRUE) {
             if(item.slot == MIRROR_END_SLOT) {
-                send_frame_end(&item);
+                bool sent = send_frame_end(&item);
+                if(item.keyframe_end) {
+                    if(sent && !item.dropped) {
+                        __atomic_store_n(&s_has_keyframe, true, __ATOMIC_RELEASE);
+                    } else if(__atomic_load_n(&s_active, __ATOMIC_ACQUIRE)) {
+                        schedule_resync(true);
+                    }
+                    __atomic_store_n(&s_keyframe_inflight, false, __ATOMIC_RELEASE);
+                }
                 continue;
             }
             mirror_slot_t *slot = &s_slots[item.slot];
@@ -390,16 +425,34 @@ void screen_mirror_flush(lv_display_t *display, const lv_area_t *area,
     if(!s_ready || !__atomic_load_n(&s_active, __ATOMIC_ACQUIRE)) return;
 
     if(__atomic_load_n(&s_resync_pending, __ATOMIC_ACQUIRE)) {
-        if(is_last) {
-            ++s_current_frame;
-            s_current_rectangle = 0;
-            s_current_frame_dropped = false;
-        }
+        if(is_last) finish_current_frame();
         return;
     }
 
     uint32_t frame = s_current_frame;
+    if(!s_current_frame_decided) {
+        s_current_frame_decided = true;
+        bool keyframe_busy = __atomic_load_n(&s_keyframe_inflight, __ATOMIC_ACQUIRE) &&
+            frame != __atomic_load_n(&s_keyframe_frame, __ATOMIC_RELAXED);
+        int64_t now = esp_timer_get_time();
+        s_capture_current_frame = !keyframe_busy &&
+            (!__atomic_load_n(&s_has_keyframe, __ATOMIC_ACQUIRE) ||
+             now - s_last_capture_us >= MIRROR_MIN_FRAME_INTERVAL_US);
+        if(s_capture_current_frame) s_last_capture_us = now;
+    }
+    if(!s_capture_current_frame) {
+        if(is_last) finish_current_frame();
+        return;
+    }
+
     uint32_t generation = __atomic_load_n(&s_tx_generation, __ATOMIC_RELAXED);
+    bool keyframe_start = s_keyframe_pending;
+    if(keyframe_start) {
+        s_keyframe_pending = false;
+        s_current_frame_keyframe = true;
+        s_keyframe_frame = frame;
+        __atomic_store_n(&s_keyframe_inflight, true, __ATOMIC_RELEASE);
+    }
     int width = area->x2 - area->x1 + 1;
     int height = area->y2 - area->y1 + 1;
     uint16_t rectangle = s_current_rectangle++;
@@ -430,17 +483,18 @@ void screen_mirror_flush(lv_display_t *display, const lv_area_t *area,
             .generation = generation,
             .frame = frame,
             .rectangle_count = 0,
-            .keyframe_start = s_keyframe_pending,
+            .keyframe_start = keyframe_start,
+            .keyframe_end = false,
             .dropped = false,
         };
         if(xQueueSend(s_pending, &item, 0) != pdTRUE) {
             xQueueSend(s_free_slots, &slot_index, 0);
             s_current_frame_dropped = true;
-            schedule_resync(true);
-        } else if(item.keyframe_start) s_keyframe_pending = false;
+            if(!__atomic_load_n(&s_has_keyframe, __ATOMIC_ACQUIRE)) schedule_resync(true);
+        }
     } else {
         s_current_frame_dropped = true;
-        schedule_resync(true);
+        if(!__atomic_load_n(&s_has_keyframe, __ATOMIC_ACQUIRE)) schedule_resync(true);
     }
 
     if(is_last && !__atomic_load_n(&s_resync_pending, __ATOMIC_ACQUIRE)) {
@@ -450,18 +504,15 @@ void screen_mirror_flush(lv_display_t *display, const lv_area_t *area,
             .frame = frame,
             .rectangle_count = s_current_rectangle,
             .keyframe_start = false,
+            .keyframe_end = s_current_frame_keyframe,
             .dropped = s_current_frame_dropped,
         };
         if(xQueueSend(s_pending, &end, 0) != pdTRUE) {
-            schedule_resync(true);
+            if(!__atomic_load_n(&s_has_keyframe, __ATOMIC_ACQUIRE)) schedule_resync(true);
         }
     }
 
-    if(is_last) {
-        ++s_current_frame;
-        s_current_rectangle = 0;
-        s_current_frame_dropped = false;
-    }
+    if(is_last) finish_current_frame();
 }
 
 #else

@@ -1,4 +1,4 @@
-# Codex Island Bridge
+# Jarvis_OS Codex Bridge
 
 Mac-side Codex data collector and Nordic UART Service BLE bridge. It reads account data from `~/.codex/auth.json` and incrementally scans local `rollout-*.jsonl` session files. Credentials and conversation text are not included in cache files or outgoing snapshots.
 
@@ -7,7 +7,7 @@ The provider emits an Activity snapshot with `idle`, `running`, `waiting`, `revi
 ## Install and inspect
 
 ```bash
-cd Jarvis_OS/tools/codex_bridge
+cd tools/codex_bridge
 python3 -m venv .venv
 .venv/bin/pip install -e .
 .venv/bin/codex-island-bridge print

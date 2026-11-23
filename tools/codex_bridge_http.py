@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Serve a compact Codex usage/activity snapshot for Jarvis_OS over HTTP.
 
-The collection code is Codex Island's macOS bridge (personal use, see
-INTEGRATION.md). It reads ~/.codex auth/sessions and keeps credentials local.
+The collection code is the local Codex bridge package (see
+codex_bridge/README.md). It reads ~/.codex auth/sessions and keeps credentials local.
 """
 from __future__ import annotations
 

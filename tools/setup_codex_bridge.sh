@@ -2,7 +2,7 @@
 # Create the workspace-local venv and install the vendored Codex Island bridge.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-TC="$(cd "$ROOT/../.toolchain" && pwd)"
+TC="$ROOT/.toolchain"
 VENV="$TC/venv-bridge"
 
 PYTHON_BIN="${CODEX_BRIDGE_PYTHON:-}"

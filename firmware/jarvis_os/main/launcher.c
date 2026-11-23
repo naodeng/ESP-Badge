@@ -7,7 +7,9 @@
 #include "launcher_icons.h"
 #include "quickpanel.h"
 #include "companion_icons.h"
+#include "demo_mode.h"
 #include "font_companion.h"
+#include "font_mimi.h"
 #include "ui_persistence.h"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
@@ -24,9 +26,18 @@ LV_FONT_DECLARE(font_location_24);
 #define SWAP_SLIDE 56     // 中心块滑动幅度(px,越小越不易撕裂)
 
 // 注册表
-const app_t *const APPS[] = { &app_settings, &app_watchfaces, &app_moto_gps };
+const app_t *const APPS[] = {
+    &app_wifi, &app_i2c, &app_sys, &app_weather, &app_calendar, &app_countdown,
+    &app_stopwatch, &app_settings, &app_audio, &app_dice, &app_garden, &app_focus,
+    &app_capsules, &app_watchfaces, &app_mimi, &app_codex, &app_travel,
+    &app_moto_gps
+};
 static const int APP_ICON_IDS[] = {
-    LAUNCHER_SETTINGS, COMPANION_ICON_WATCHFACES, COMPANION_ICON_TRAVEL
+    LAUNCHER_WIFI, LAUNCHER_SCAN, LAUNCHER_SYSTEM, LAUNCHER_WEATHER,
+    LAUNCHER_CALENDAR, LAUNCHER_COUNTDOWN, LAUNCHER_STOPWATCH, LAUNCHER_SETTINGS,
+    LAUNCHER_AUDIO, LAUNCHER_DICE, COMPANION_ICON_GARDEN, COMPANION_ICON_FOCUS,
+    COMPANION_ICON_CAPSULES, COMPANION_ICON_WATCHFACES, COMPANION_ICON_MIMI,
+    COMPANION_ICON_CODEX, COMPANION_ICON_TRAVEL, COMPANION_ICON_TRAVEL
 };
 const int APP_COUNT = sizeof(APPS) / sizeof(APPS[0]);
 
@@ -35,7 +46,9 @@ static lv_obj_t *s_retained_app_screen;
 static lv_obj_t *g_icon, *g_iconart, *g_name, *g_title, *g_batt, *g_bolt;
 static lv_obj_t *g_nextart;
 static const app_t *cur_app;
+static const app_t *s_demo_source;
 static bool s_app_fullscreen;
+static bool s_demo_fullscreen;
 static int cur, pending_app;
 static pwr_state_t s_last_pwr = PWR_UNKNOWN;
 static uint32_t s_last_batt_color = UINT32_MAX;
@@ -43,18 +56,21 @@ static bool s_app_visible;
 static uint32_t s_tick_at;
 static void battery_visibility(bool covered);
 static void app_back(void);
-static bool battery_covered(void) { return lock_is_locked() || s_app_fullscreen; }
+static bool battery_covered(void) { return lock_is_locked() || s_app_fullscreen || s_demo_fullscreen; }
 static void header_app_style(void) {
-    const app_t *shown=cur_app;
-    bool controls = shown == &app_settings || shown == &app_watchfaces;
-    bool companion = shown == &app_watchfaces;
-    lv_obj_set_style_text_font(g_title, companion ? &font_companion_24 : controls ? &font_location_24 : UI_FONT_L, 0);
+    const app_t *shown=s_demo_source?s_demo_source:cur_app;
+    bool weather=shown==&app_weather;
+    bool controls=shown==&app_settings || shown==&app_wifi || shown==&app_watchfaces;
+    bool companion=shown==&app_garden || shown==&app_focus || shown==&app_capsules
+        || shown==&app_watchfaces || shown==&app_codex;
+    lv_obj_set_style_text_font(g_title,shown==&app_mimi?&font_mimi_24:
+        companion?&font_companion_24:(controls||weather)?&font_location_24:UI_FONT_L,0);
     lv_obj_set_style_text_letter_space(g_title, 0, 0);
     lv_obj_set_style_text_color(g_title, lv_color_hex(COL_TXT), 0);
-    lv_obj_set_width(g_title,controls?166:LV_SIZE_CONTENT);
+    lv_obj_set_width(g_title,(controls||weather)?166:LV_SIZE_CONTENT);
     lv_label_set_long_mode(g_title,LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_style_text_align(g_title,LV_TEXT_ALIGN_CENTER,0);
-    lv_obj_align(g_title, LV_ALIGN_TOP_MID, 0, controls ? 52 : 46);
+    lv_obj_align(g_title, LV_ALIGN_TOP_MID, 0, (controls||weather) ? 52 : 46);
     lv_obj_align(g_bolt,LV_ALIGN_TOP_MID,0,14);
     lv_obj_set_size(g_batt, 458, 458);lv_obj_center(g_batt);
     lv_obj_set_style_arc_width(g_batt, 8, LV_PART_MAIN);
@@ -75,10 +91,12 @@ static void draw_icon(int i) {
 /* ---- 切换当前居中 app:换几何图标 + 名字 ---- */
 static void set_app_name(int i) {
     const app_t *app=APPS[i];
-    bool companion=app==&app_watchfaces;
+    bool companion=app==&app_garden || app==&app_focus || app==&app_capsules
+        || app==&app_watchfaces || app==&app_codex;
     // 新应用名称使用其完整字库；直接切换与动画中点共用同一绑定。
     // Bind new names to their complete font on both direct and animated switches.
-    lv_obj_set_style_text_font(g_name,companion?&font_companion_24:&font_location_24,0);
+    lv_obj_set_style_text_font(g_name,app==&app_mimi?&font_mimi_24:
+        companion?&font_companion_24:&font_location_24,0);
     lv_label_set_text(g_name,tr_app_name(app->name));
 }
 static void apply_app(int i) {
@@ -229,6 +247,10 @@ static void app_tick_timer(lv_timer_t *t) {
     }
     bool return_pressed = buttons_control_long_pressed();
     if (visible && return_pressed) {
+        if (cur_app == &app_codex) {
+            (void)app_codex_next_page();
+            return;
+        }
         app_back();
         return;
     }
@@ -294,6 +316,40 @@ static void icon_released(lv_event_t *e) {
     enter_app();
 }
 
+static void demo_start_deferred(void *arg) {
+    (void)arg;
+    if(cur_app!=&app_settings || lock_is_locked())return;
+    go_home();
+    cur_app=&app_demo;
+    battery_visibility(battery_covered());
+    header_app_style();
+    s_app_visible=true;
+    s_tick_at=lv_tick_get();
+    app_screen=lv_obj_create(NULL);
+    lv_obj_set_style_bg_color(app_screen,lv_color_black(),0);
+    lv_obj_remove_flag(app_screen,LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(app_screen,app_gesture_cb,LV_EVENT_GESTURE,NULL);
+    lv_obj_remove_flag(g_title,LV_OBJ_FLAG_HIDDEN);
+    app_demo.enter(app_screen);
+    lv_screen_load(app_screen);
+}
+void launcher_start_demo(void) {
+    lv_async_call_cancel(demo_start_deferred,NULL);
+    lv_async_call(demo_start_deferred,NULL);
+}
+void launcher_demo_chrome(bool visible) {
+    s_demo_fullscreen=!visible;
+    battery_visibility(battery_covered());
+    if(!visible)lv_obj_add_flag(g_title,LV_OBJ_FLAG_HIDDEN);
+    else if(s_demo_source && cur_app)lv_obj_remove_flag(g_title,LV_OBJ_FLAG_HIDDEN);
+}
+void launcher_demo_header(const app_t *source) {
+    s_demo_source=source;
+    header_app_style();
+    launcher_demo_chrome(source!=&app_watchfaces);
+}
+bool launcher_demo_active(void){return cur_app==&app_demo;}
+
 void launcher_set_title(const char *t) {
     if (g_title) lv_label_set_text(g_title, t);
 }
@@ -331,7 +387,7 @@ void go_home(void) {
        热区挂 lv_layer_top();锁屏时表盘(也在 layer_top 且被移到最前)盖住它 → 锁屏不触发,正合要求。 ---- */
 static void hotzone_gesture_cb(lv_event_t *e) {
     (void)e;
-    if (lv_indev_get_gesture_dir(lv_indev_active()) == LV_DIR_BOTTOM) quickpanel_open();
+    if (!launcher_demo_active() && lv_indev_get_gesture_dir(lv_indev_active()) == LV_DIR_BOTTOM) quickpanel_open();
 }
 
 /* ---- 顶层悬浮:电量环 + 标题 + 下拉热区 + 快捷面板 ---- */

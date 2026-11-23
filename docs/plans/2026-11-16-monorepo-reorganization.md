@@ -1,5 +1,7 @@
 # Jarvis_OS MOTO GPS Integration Implementation Plan
 
+> 状态：本计划的固件裁剪范围已被用户在 2026-11-23 修正。当前只移除 Mouse、Twin、Level、Maze、Fluid、Answers、Zodiac、Merit、Pixels、Stocks 与 OTA，其余 Jarvis 应用（含 Codex 和 Travel）保留；本文仅作历史实施记录，不再作为当前范围依据。
+
 > **For agentic workers:** Implement the checked tasks in order. Existing user changes are part of the input and must be preserved or intentionally replaced by the new product scope. Do not commit unless asked.
 
 **Goal:** Deliver one Jarvis_OS firmware compatible with all MOTO GPS iOS device-facing features, together with the iOS app, Cloudflare/Node gateway, debug tools, and current project documentation.

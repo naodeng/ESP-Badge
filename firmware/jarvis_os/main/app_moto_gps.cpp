@@ -24,6 +24,7 @@ namespace {
 
 constexpr uint32_t kLvglLockTimeoutMs = 10'000;
 constexpr TickType_t kNavigationTick = pdMS_TO_TICKS(25);
+constexpr int kPageSwipeMinPixels = 24;
 
 moto::nav::NavPresenter s_presenter;
 PhoneNavBridge s_bridge(s_presenter);
@@ -31,8 +32,12 @@ BleNavTransport s_transport;
 lv_obj_t* s_screen = nullptr;
 bool s_renderer_started = false;
 bool s_transport_attempted = false;
+bool s_transport_started = false;
 bool s_demo_task_started = false;
 bool s_motion_task_started = false;
+lv_point_t s_page_swipe_start{};
+bool s_page_swipe_tracking = false;
+bool s_page_swipe_handled = false;
 
 std::uint64_t monotonic_ms() {
   return static_cast<std::uint64_t>(esp_timer_get_time()) / 1'000U;
@@ -111,6 +116,42 @@ void motion_heading_task(void* context) {
   }
 }
 
+void page_touch_cb(lv_event_t* event) {
+  lv_indev_t* input = lv_indev_active();
+  if (input == nullptr) {
+    s_page_swipe_tracking = false;
+    return;
+  }
+
+  if (lv_event_get_code(event) == LV_EVENT_PRESSED) {
+    lv_indev_get_point(input, &s_page_swipe_start);
+    s_page_swipe_tracking = true;
+    s_page_swipe_handled = false;
+    return;
+  }
+  if (!s_page_swipe_tracking) {
+    return;
+  }
+
+  lv_point_t end{};
+  lv_indev_get_point(input, &end);
+  const int dx = end.x - s_page_swipe_start.x;
+  const int dy = end.y - s_page_swipe_start.y;
+  const int abs_dx = std::abs(dx);
+  const int abs_dy = std::abs(dy);
+  const bool horizontal_swipe = abs_dx >= kPageSwipeMinPixels &&
+                                abs_dx >= abs_dy;
+  if (!s_page_swipe_handled && horizontal_swipe) {
+    s_page_swipe_handled = true;
+    moto_nav_ui_handle_gesture(dx < 0 ? MOTO_UI_GESTURE_LEFT
+                                      : MOTO_UI_GESTURE_RIGHT);
+  }
+  if (lv_event_get_code(event) == LV_EVENT_RELEASED) {
+    s_page_swipe_tracking = false;
+    s_page_swipe_handled = false;
+  }
+}
+
 void app_enter(lv_obj_t* parent) {
   if (parent == nullptr) return;
   for (lv_indev_t* indev = lv_indev_get_next(nullptr); indev != nullptr;
@@ -123,23 +164,14 @@ void app_enter(lv_obj_t* parent) {
   if (s_screen != parent) {
     moto_nav_ui_set_music_font_fallback(&font_music_cjk_24);
     moto_nav_ui_create_in(parent, 0U);
+    lv_obj_add_event_cb(parent, page_touch_cb, LV_EVENT_PRESSED, nullptr);
+    lv_obj_add_event_cb(parent, page_touch_cb, LV_EVENT_PRESSING, nullptr);
+    lv_obj_add_event_cb(parent, page_touch_cb, LV_EVENT_RELEASED, nullptr);
     s_screen = parent;
     s_bridge.install_ui_callbacks();
 
     if (!s_renderer_started) {
       s_renderer_started = s_bridge.start_renderer();
-    }
-
-    if (!s_transport_attempted) {
-      s_transport_attempted = true;
-      s_bridge.set_sender(BleNavTransport::send_from_bridge, &s_transport);
-      s_transport.set_callbacks(receive_phone_message, update_phone_link,
-                                &s_bridge);
-      const esp_err_t result = s_transport.start();
-      if (result != ESP_OK) {
-        ESP_LOGE("moto_gps", "BLE navigation service failed: %s",
-                 esp_err_to_name(result));
-      }
     }
 
     if (!s_demo_task_started &&
@@ -157,6 +189,21 @@ void app_enter(lv_obj_t* parent) {
     s_bridge.install_ui_callbacks();
   }
 
+  esp_err_t transport_result = ESP_OK;
+  if (!s_transport_attempted) {
+    s_bridge.set_sender(BleNavTransport::send_from_bridge, &s_transport);
+    s_transport.set_callbacks(receive_phone_message, update_phone_link,
+                              &s_bridge);
+    s_transport_attempted = true;
+    transport_result = s_transport.start();
+    s_transport_started = transport_result == ESP_OK;
+  } else if (s_transport_started) {
+    transport_result = s_transport.resume();
+  }
+  if (transport_result != ESP_OK) {
+    ESP_LOGE("moto_gps", "BLE navigation service failed: %s",
+             esp_err_to_name(transport_result));
+  }
   moto_nav_ui_set_visible(1U);
   launcher_set_title("MOTO GPS");
 }
@@ -170,6 +217,8 @@ void app_exit() {
   // retains this screen object so the background renderer never holds stale
   // LVGL pointers.
   moto_nav_ui_set_visible(0U);
+  s_page_swipe_tracking = false;
+  s_page_swipe_handled = false;
   for (lv_indev_t* indev = lv_indev_get_next(nullptr); indev != nullptr;
        indev = lv_indev_get_next(indev)) {
     if (lv_indev_get_type(indev) == LV_INDEV_TYPE_POINTER) {
@@ -179,16 +228,32 @@ void app_exit() {
 }
 
 void app_gesture(lv_dir_t direction) {
-  if (direction == LV_DIR_LEFT) {
-    moto_nav_ui_handle_gesture(MOTO_UI_GESTURE_LEFT);
-  } else if (direction == LV_DIR_RIGHT) {
-    moto_nav_ui_handle_gesture(MOTO_UI_GESTURE_RIGHT);
+  if (!s_page_swipe_handled) {
+    if (direction == LV_DIR_LEFT) {
+      s_page_swipe_handled = true;
+      moto_nav_ui_handle_gesture(MOTO_UI_GESTURE_LEFT);
+    } else if (direction == LV_DIR_RIGHT) {
+      s_page_swipe_handled = true;
+      moto_nav_ui_handle_gesture(MOTO_UI_GESTURE_RIGHT);
+    }
   }
   lv_indev_t* input = lv_indev_active();
   if (input != nullptr) lv_indev_wait_release(input);
 }
 
 }  // namespace
+
+extern "C" int app_moto_gps_count_ble_gatt(void) {
+  return s_transport.count_gatt_service();
+}
+
+extern "C" int app_moto_gps_add_ble_gatt(void) {
+  return s_transport.add_gatt_service();
+}
+
+extern "C" void app_moto_gps_suspend_ble(void) {
+  s_transport.suspend();
+}
 
 extern "C" bool board_port_lock(uint32_t timeout_ms) {
   return lvgl_port_lock(timeout_ms == UINT32_MAX ? kLvglLockTimeoutMs

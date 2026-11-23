@@ -2,7 +2,7 @@
 # Run the HTTP bridge on port 8790. The badge fetches /codex.json over WiFi.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-TC="$(cd "$ROOT/../.toolchain" && pwd)"
+TC="$ROOT/.toolchain"
 REAL_HOME="$HOME"
 BRIDGE_PYTHON="$TC/venv-bridge/bin/python"
 BRIDGE_SOURCE="$ROOT/tools/codex_bridge/src"

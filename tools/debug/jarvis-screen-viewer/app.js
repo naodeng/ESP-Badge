@@ -318,10 +318,15 @@ function handleMirrorLine(line) {
     const incomplete = dropped || !Number.isInteger(rectangleCount) || incompleteFrames.has(frame) ||
       !rectangles || rectangles.size !== rectangleCount;
     if (incomplete) {
-      setStatus("画面有丢帧", "error");
-      setDetail("正在重新请求完整画面。");
-      scheduleRecovery();
-      if (keyFrameFrame === frame) keyFrameFrame = null;
+      if (isKeyFrame || !hasFrame) {
+        setStatus("画面有丢帧", "error");
+        setDetail("正在重新请求完整画面。");
+        scheduleRecovery();
+        if (keyFrameFrame === frame) keyFrameFrame = null;
+      } else {
+        setStatus(previewing ? "实时预览中" : "画面已更新", "ready");
+        setDetail("动态更新有局部丢帧，保留完整底图并继续接收后续变化。");
+      }
     } else {
       if (isKeyFrame) {
         const complete = keyFrameCoverage.every(value => value === 1);
@@ -353,9 +358,14 @@ function handleMirrorLine(line) {
     patchAssemblies.clear();
     updateButtons();
   } else if (fields[1] === "X") {
-    setStatus("正在恢复画面", "");
-    setDetail("正在清除积压的旧画面并同步当前页面。");
-    scheduleRecovery();
+    if (hasFrame && keyFrameFrame === null) {
+      setStatus(previewing ? "实时预览中" : "画面已更新", "ready");
+      setDetail("动态更新已跳过积压数据，完整底图仍在显示。");
+    } else {
+      setStatus("正在恢复画面", "");
+      setDetail("正在清除积压的旧画面并同步当前页面。");
+      scheduleRecovery();
+    }
   } else if (fields[1] === "S") {
     if (fields[2] === "STARTING") {
       setStatus("设备已响应", "ready");

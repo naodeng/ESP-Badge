@@ -1,17 +1,28 @@
 # Jarvis_OS 项目状态
 
-更新日期：2026-11-17
+更新日期：2026-11-23
 
 ## 当前范围
 
 - 单一项目名和固件名：`Jarvis_OS`。
 - 产品组成：Jarvis_OS 固件、Moto GPS iOS App、Node/Cloudflare 网关、共享 Moto GPS 协议/导航代码。
-- 开发工具：Jarvis GeekTwin、Moto GPS WASM 模拟器与 Jarvis_OS USB 实屏预览；它们不发布为网站。
-- USB 实屏预览使用独立调试固件和本地浏览器，正式固件默认关闭镜像功能。预览可以查看设备当前画面、保存 PNG 和录制 WebM。
-- 不包括 Android、独立 Moto GPS ESP 固件、OTA、Codex/Travel/音频/天气等旧固件应用。
+- 固件保留 17 个旧 Jarvis 应用（Wi-Fi、I2C、System、Weather、Calendar、Countdown、Stopwatch、Settings、Audio、Dice、Garden、Focus、Capsules、Watchfaces、Mimi、Codex、Travel），并增加 MOTO GPS 导航页。
+- 默认固件只移除 Mouse、Twin、Level、Maze、Fluid、Answers、Zodiac、Merit、Pixels、Stocks 和 OTA。
+- 开发工具：Jarvis GeekTwin、Moto GPS WASM 模拟器、Jarvis_OS USB 实屏预览与 Mac 本地 Codex bridge；不部署为产品网站。
+- 不包括 Android、独立 Moto GPS ESP 固件或产品网站。
 - 上游来源、许可、NOTICE 和地图署名仍保留。
 
-## 本轮构建和设备工作
+## 2026-11-23 范围修正
+
+- 恢复保留应用的 CMake 源清单与启动器入口，并恢复 Codex Mac bridge 工具路径。
+- Travel 旧速度/航向页与 MOTO GPS 导航页并存；两套 GATT 服务由同一 NimBLE host 注册，按前台应用切换广播。
+- OTA 页和升级入口不参与默认固件；双 app 槽分区表保持原样。
+- ESP-IDF 5.5.4 / ESP32-S3 构建通过。
+- 锁屏/手势、各保留 App、MOTO GPS BLE 与真实 iPhone 导航链路尚未逐项实测。
+
+## 2026-11-17 上一版构建和设备记录
+
+> 以下构建、镜像和设备验收结果属于上一版精简固件，不代表 2026-11-23 的源码状态或设备版本。
 
 - ESP-IDF 5.5.4，ESP32-S3，使用仓库外 `/tmp` 构建目录和 sdkconfig 干净构建成功；地图昼夜色板及页面可见状态定时器已编译进固件。
 - 本轮修复了 MOTO GPS BLE 广播包超过传统广播长度上限的问题：服务 UUID 和 Flags 留在主广播包，`Jarvis_OS` 完整名称放入扫描响应。
@@ -28,12 +39,11 @@
 - 用户报告 iPhone App“网关设置 → 测试连接”失败，并确认手机可访问另一个自有域名 Worker。截图打开 Moto GPS Worker 根路径 `/` 并收到 `NOT_FOUND`，这是预期响应，说明浏览器连到 Worker；根路径不是 App 测试的 `/healthz`。开发机访问 `/healthz` 曾返回 HTTP 200。排查时需区分 `workers.dev` 与自定义域名入口；AMap Key 的 IP 白名单与 Worker 健康检查无关。仓库和 App 不再公开维护者的个人 Worker 地址作为默认值。
 - 真实导航路线和转向数据同步尚未验收。
 
-## 验收状态
+## 上一版验收状态（2026-11-17）
 
 | 项目 | 状态 |
 |---|---|
 | Jarvis_OS 固件干净构建 | 已通过 |
-| USB 实屏预览工具 | 已实现并构建；切页后的稳定性仍需真机复核 |
 | 本轮 UI/按键/锁屏/字体/手势修改构建 | 已通过，ESP-IDF 5.5.4 |
 | 本轮固件刷写与镜像校验 | 已通过，最终镜像写入 `0x20000`，esptool hash verified |
 | 固件尺寸进入 8 MiB 应用槽 | 已确认，余量约 53% |

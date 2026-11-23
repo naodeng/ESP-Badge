@@ -1,6 +1,12 @@
 # Jarvis 功能盘点与 MOTO GPS 手机 App 集成评估
 
-## 2026-11-16 范围更新
+## 2026-11-23 范围纠正
+
+用户明确：只从旧 Jarvis 固件移除 Mouse、Twin、Level、Maze、Fluid、Answers、Zodiac、Merit、Pixels、Stocks，并额外移除 OTA；Codex（含 Mac bridge）、全部表盘、Travel 旧速度/航向页和其他旧应用继续保留。MOTO GPS 导航页在此基础上新增，因此当前启动器为 18 个入口。Travel 和 MOTO GPS 的 GATT 服务由同一 NimBLE host 管理，并在页面切换时接管广播。
+
+下方内容记录 2026-11-15 至 11-16 的历史盘点与方案，不再定义当前固件裁剪范围。当前范围以根目录 `PRODUCT.md`、`design.md` 和 `firmware/jarvis_os/main/CMakeLists.txt` / `launcher.c` 为准。
+
+## 2026-11-16 范围更新（历史）
 
 本文件后续章节记录 2026-11-15 的初始盘点与方案比较。用户于 2026-11-16 确认新的主线：主项目与固件统一命名为 **Jarvis_OS**，面向 MOTO GPS iOS App 完整适配设备侧导航功能，并将 Node/Cloudflare 网关代码纳入主仓库。正式固件只保留一个版本。
 
@@ -9,7 +15,7 @@
 - 裁剪：Android App、MOTO 独立 ESP32 固件、OTA、产品网站、无关 Jarvis 应用，以及原独立 Travel BLE 服务。
 - 保留的固件基础：启动/待机、显示、触摸/按键、基础设置、BLE 与导航所需传感器。
 - 旧功能源码归档后不参与正式构建；分区、NVS 和录音存储保持兼容。
-- `docs/design/2026-11-16-main-repo-monorepo-design.md` 与 `docs/plans/2026-11-16-monorepo-reorganization.md` 是当前实施依据；下方原有方案表仅作决策历史。
+- 当时的实施依据是 `docs/design/2026-11-16-main-repo-monorepo-design.md` 与 `docs/plans/2026-11-16-monorepo-reorganization.md`；它们现由 2026-11-23 用户范围纠正取代。
 
 盘点日期：2026-11-15
 状态：第一轮功能取舍已确定。2026-11-15 用户选择从默认固件移除 Mouse、Twin、Level、Maze、Fluid、Answers、Zodiac、Merit、Pixels、Stocks；本文件记录实施范围与当前 18 项启动器目录。

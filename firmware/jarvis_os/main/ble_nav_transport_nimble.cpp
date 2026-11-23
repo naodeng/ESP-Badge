@@ -5,6 +5,7 @@
 #include <cstring>
 
 #include "ble_event_filter.hpp"
+#include "ble_core.h"
 #include "connection_epoch_gate.hpp"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -13,14 +14,8 @@
 #include "host/ble_hs_adv.h"
 #include "host/ble_uuid.h"
 #include "host/util/util.h"
-#include "nimble/nimble_port.h"
-#include "nimble/nimble_port_freertos.h"
-#include "nvs_flash.h"
 #include "os/os_mbuf.h"
 #include "services/gap/ble_svc_gap.h"
-#include "services/gatt/ble_svc_gatt.h"
-
-extern "C" void ble_store_config_init(void);
 
 namespace {
 constexpr char kTag[] = "moto_ble";
@@ -73,7 +68,7 @@ void BleNavTransport::set_callbacks(MessageCallback message_callback,
 
 esp_err_t BleNavTransport::start() {
   if (started_) {
-    return ESP_OK;
+    return resume();
   }
   if (active_instance_ != nullptr && active_instance_ != this) {
     ESP_LOGE(kTag, "only one BLE navigation peripheral is supported");
@@ -82,7 +77,6 @@ esp_err_t BleNavTransport::start() {
 
   // Jarvis_OS initializes NVS before the UI. Never erase shared NVS here: it
   // also stores brightness, language, pairing bonds, and user configuration.
-  esp_err_t result = ESP_OK;
   rx_queue_ = xQueueCreate(kRxQueueDepth, sizeof(RxPacket));
   tx_mutex_ = xSemaphoreCreateMutex();
   if (rx_queue_ == nullptr || tx_mutex_ == nullptr) {
@@ -90,39 +84,11 @@ esp_err_t BleNavTransport::start() {
     return ESP_ERR_NO_MEM;
   }
 
-  result = nimble_port_init();
-  if (result != ESP_OK) {
-    ESP_LOGE(kTag, "NimBLE initialization failed: %s",
-             esp_err_to_name(result));
-    return result;
-  }
-
-  ble_hs_cfg.reset_cb = host_reset;
-  ble_hs_cfg.sync_cb = host_sync;
-  ble_hs_cfg.store_status_cb = ble_store_util_status_rr;
-  // iOS triggers Just Works pairing when it first writes RX or enables TX
-  // notifications. LESC + bonding gives Security Mode 1 Level 2 without a
-  // keyboard/display passkey flow on this tiny instrument.
-  ble_hs_cfg.sm_io_cap = BLE_HS_IO_NO_INPUT_OUTPUT;
-  ble_hs_cfg.sm_bonding = 1;
-  ble_hs_cfg.sm_mitm = 0;
-  ble_hs_cfg.sm_sc = 1;
-  ble_hs_cfg.sm_our_key_dist =
-      BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
-  ble_hs_cfg.sm_their_key_dist =
-      BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
-
-  const int gatt_result = register_gatt_service();
-  if (gatt_result != 0) {
-    ESP_LOGE(kTag, "GATT service registration failed: rc=%d", gatt_result);
-    return ESP_FAIL;
-  }
-  const int name_result = ble_svc_gap_device_name_set(kDeviceName);
+  const int name_result = ble_core_set_device_name(kDeviceName);
   if (name_result != 0) {
     ESP_LOGE(kTag, "device name setup failed: rc=%d", name_result);
     return ESP_FAIL;
   }
-  ble_store_config_init();
 
   if (xTaskCreate(rx_task, "moto_ble_rx", 8192, this, 5,
                   &rx_task_handle_) != pdPASS) {
@@ -132,15 +98,51 @@ esp_err_t BleNavTransport::start() {
 
   active_instance_ = this;
   started_ = true;
-  nimble_port_freertos_init(host_task);
+  advertising_enabled_.store(true);
+  if (!ble_core_start(host_sync)) {
+    advertising_enabled_.store(false);
+    active_instance_ = nullptr;
+    started_ = false;
+    ESP_LOGE(kTag, "shared NimBLE host failed to start");
+    return ESP_FAIL;
+  }
   ESP_LOGI(kTag, "BLE peripheral started; service=%s", moto::ble::kServiceUuid);
   return ESP_OK;
 }
 
-int BleNavTransport::register_gatt_service() {
-  ble_svc_gap_init();
-  ble_svc_gatt_init();
+esp_err_t BleNavTransport::resume() {
+  if (!started_) return start();
+  const int name_result = ble_core_set_device_name(kDeviceName);
+  if (name_result != 0) {
+    ESP_LOGE(kTag, "device name setup failed: rc=%d", name_result);
+    return ESP_FAIL;
+  }
+  advertising_enabled_.store(true);
+  if (!ble_core_start(host_sync)) {
+    advertising_enabled_.store(false);
+    ESP_LOGE(kTag, "shared NimBLE host failed to resume");
+    return ESP_FAIL;
+  }
+  return ESP_OK;
+}
 
+void BleNavTransport::suspend() {
+  if (!started_) return;
+  advertising_enabled_.store(false);
+  int result = ble_gap_adv_stop();
+  if (result != 0 && result != BLE_HS_EALREADY && result != BLE_HS_EBUSY) {
+    ESP_LOGW(kTag, "advertising stop failed: rc=%d", result);
+  }
+  const std::uint16_t connection = connection_handle_.load();
+  if (connection != kNoConnection) {
+    result = ble_gap_terminate(connection, BLE_ERR_REM_USER_CONN_TERM);
+    if (result != 0 && result != BLE_HS_ENOTCONN) {
+      ESP_LOGW(kTag, "connection close failed: rc=%d", result);
+    }
+  }
+}
+
+int BleNavTransport::count_gatt_service() {
   std::memset(g_characteristics, 0, sizeof(g_characteristics));
   g_characteristics[0].uuid = &kRxUuid.u;
   g_characteristics[0].access_cb = gatt_access;
@@ -163,11 +165,11 @@ int BleNavTransport::register_gatt_service() {
   g_services[0].uuid = &kServiceUuid.u;
   g_services[0].characteristics = g_characteristics;
 
-  int result = ble_gatts_count_cfg(g_services);
-  if (result == 0) {
-    result = ble_gatts_add_svcs(g_services);
-  }
-  return result;
+  return ble_gatts_count_cfg(g_services);
+}
+
+int BleNavTransport::add_gatt_service() {
+  return ble_gatts_add_svcs(g_services);
 }
 
 int BleNavTransport::gatt_access(std::uint16_t,
@@ -177,7 +179,8 @@ int BleNavTransport::gatt_access(std::uint16_t,
   auto* self = static_cast<BleNavTransport*>(argument);
   if (self == nullptr || context == nullptr ||
       context->op != BLE_GATT_ACCESS_OP_WRITE_CHR ||
-      attribute_handle != g_rx_value_handle) {
+      attribute_handle != g_rx_value_handle || !self->started_ ||
+      !self->advertising_enabled_.load() || self->rx_queue_ == nullptr) {
     return BLE_ATT_ERR_UNLIKELY;
   }
 
@@ -214,6 +217,11 @@ int BleNavTransport::gap_event(ble_gap_event* event, void* argument) {
   switch (event->type) {
     case BLE_GAP_EVENT_CONNECT:
       if (event->connect.status == 0) {
+        if (!self->advertising_enabled_.load()) {
+          ble_gap_terminate(event->connect.conn_handle,
+                            BLE_ERR_REM_USER_CONN_TERM);
+          return 0;
+        }
         self->connection_handle_.store(event->connect.conn_handle);
         self->connected_.store(true);
         // With a restored iOS bond NimBLE can report encryption and the TX
@@ -301,27 +309,17 @@ int BleNavTransport::gap_event(ble_gap_event* event, void* argument) {
   }
 }
 
-void BleNavTransport::host_reset(int reason) {
-  ESP_LOGE(kTag, "NimBLE host reset: reason=%d", reason);
-}
-
-void BleNavTransport::host_sync() {
+void BleNavTransport::host_sync(std::uint8_t own_address_type) {
   BleNavTransport* self = active_instance_;
   if (self == nullptr) {
     return;
   }
-  int result = ble_hs_util_ensure_addr(0);
-  if (result == 0) {
-    result = ble_hs_id_infer_auto(0, &self->own_address_type_);
-  }
-  if (result != 0) {
-    ESP_LOGE(kTag, "could not select BLE identity address: rc=%d", result);
-    return;
-  }
+  self->own_address_type_ = own_address_type;
   self->advertise();
 }
 
 void BleNavTransport::advertise() {
+  if (!advertising_enabled_.load()) return;
   ble_hs_adv_fields fields{};
   fields.flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP;
   fields.uuids128 = const_cast<ble_uuid128_t*>(&kServiceUuid);
@@ -356,11 +354,6 @@ void BleNavTransport::advertise() {
   }
   ESP_LOGI(kTag, "advertising started; name=%s service=%s", kDeviceName,
            moto::ble::kServiceUuid);
-}
-
-void BleNavTransport::host_task(void*) {
-  nimble_port_run();
-  nimble_port_freertos_deinit();
 }
 
 void BleNavTransport::rx_task(void* argument) {

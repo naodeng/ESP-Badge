@@ -6,7 +6,6 @@
 #include "board_config.h"
 #include "settings.h"
 #include "power.h"
-#include "merit_sound.h"
 #include "capsule_wav.h"
 #include "driver/i2s_std.h"
 #include "esp_codec_dev.h"
@@ -159,31 +158,6 @@ static void write_silence(int ms) {
         done += k;
     }
 }
-static void write_knock(void) {
-    const int n=MERIT_SOUND_SAMPLES;
-    _Static_assert(RATE==MERIT_SOUND_RATE,"Wooden-fish PCM must match the I2S sample rate");
-    for(int done=0;done<n;) {
-        if(cancelled())return;
-        // Coalesce pending taps, then blend the old tail into the new attack.
-        // A hard phase reset here creates a click, especially during rapid taps.
-        portENTER_CRITICAL(&s_mux);
-        bool retrigger=s_req==3;
-        if(retrigger)s_req=0;
-        portEXIT_CRITICAL(&s_mux);
-        enum { BLEND_SAMPLES=32 }; // 2ms transition; stays within one 8ms PCM chunk.
-        int16_t tail[BLEND_SAMPLES];
-        if(retrigger){merit_sound_fill(tail,(size_t)done,BLEND_SAMPLES);done=0;}
-        apply_volume();
-        if(s_io_failed)return;
-        int k=n-done<128?n-done:128;
-        merit_sound_fill(s_buf,(size_t)done,(size_t)k);
-        if(retrigger)for(int i=0;i<BLEND_SAMPLES;++i)
-            s_buf[i]=(int16_t)(((int32_t)tail[i]*(BLEND_SAMPLES-1-i)+(int32_t)s_buf[i]*i)/(BLEND_SAMPLES-1));
-        if(esp_codec_dev_write(s_dev,s_buf,k*sizeof(int16_t))!=ESP_CODEC_DEV_OK){s_io_failed=true;return;}
-        done+=k;
-    }
-}
-
 // 短块合成保证取消有界；不是实录自然声。 / Short synthesized blocks bound cancellation; these are not field recordings.
 static void write_scene(void) {
     float low=0,phase=0;unsigned at=0;
@@ -275,8 +249,7 @@ static void output_worker(void *arg) {
                     write_tone(1568, 200, 0.6f);
                     write_silence(150);
                 }
-            } else if(req==3)write_knock();
-            else if(req==4)write_scene();
+            } else if(req==4)write_scene();
             else if(req==5)write_wav();
             else write_tone(1175, 80, 0.5f);
         } else if(req==5)wav_publish(AUDIO_WAV_CANCELLED);
@@ -340,7 +313,6 @@ static void play(int req) {
 }
 void audio_out_alarm(void) { play(2); }
 void audio_out_blip(void) { play(1); }
-void audio_out_knock(void) { play(3); }
 
 bool audio_out_scene_start(audio_scene_t scene) {
     if(scene<AUDIO_SCENE_RAIN || scene>AUDIO_SCENE_FIRE || settings_silent())return false;

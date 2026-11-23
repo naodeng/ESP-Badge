@@ -7,15 +7,19 @@
 #include "host/util/util.h"
 #include "services/gap/ble_svc_gap.h"
 #include "services/gatt/ble_svc_gatt.h"
+#include <stdio.h>
 
 static const char *TAG = "ble_core";
 
 extern const struct ble_gatt_svc_def BLE_TRAVEL_SVCS[]; // ble_travel.c
 void ble_store_config_init(void);                       // NimBLE 绑定存储(NVS_PERSIST 开启后落盘)
+int app_moto_gps_count_ble_gatt(void);
+int app_moto_gps_add_ble_gatt(void);
 
 static bool     s_inited, s_synced;
 static uint8_t  s_addr_type;
 static void   (*s_sync_cb)(uint8_t);
+static char s_device_name[32]="Jarvis_OS";
 
 static void on_sync(void) {
     ble_hs_id_infer_auto(0, &s_addr_type);
@@ -40,6 +44,11 @@ bool ble_core_start(void (*sync_cb)(uint8_t)) {
 
     ble_svc_gap_init();
     ble_svc_gatt_init();
+    if(ble_svc_gap_device_name_set(s_device_name)!=0) {
+        ESP_LOGE(TAG,"device name setup failed");
+        nimble_port_deinit();
+        return false;
+    }
 
     // Travel 写入要求加密；使用无输入输出配对并将绑定信息持久化到 NVS。
     // Just Works pairing with encryption; persist the bond in NVS.
@@ -49,11 +58,16 @@ bool ble_core_start(void (*sync_cb)(uint8_t)) {
     ble_hs_cfg.sm_io_cap  = BLE_SM_IO_CAP_NO_IO;
     ble_hs_cfg.sm_our_key_dist   = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
     ble_hs_cfg.sm_their_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+    ble_hs_cfg.store_status_cb = ble_store_util_status_rr;
     ble_hs_cfg.sync_cb  = on_sync;
     ble_hs_cfg.reset_cb = on_reset;
 
-    if (ble_gatts_count_cfg(BLE_TRAVEL_SVCS) != 0 || ble_gatts_add_svcs(BLE_TRAVEL_SVCS) != 0) {
-        ESP_LOGE(TAG, "gatt register failed");
+    int rc=ble_gatts_count_cfg(BLE_TRAVEL_SVCS);
+    if(rc==0)rc=app_moto_gps_count_ble_gatt();
+    if(rc==0)rc=ble_gatts_add_svcs(BLE_TRAVEL_SVCS);
+    if(rc==0)rc=app_moto_gps_add_ble_gatt();
+    if (rc != 0) {
+        ESP_LOGE(TAG, "gatt register failed, rc=%d",rc);
         nimble_port_deinit();
         return false;
     }
@@ -62,4 +76,10 @@ bool ble_core_start(void (*sync_cb)(uint8_t)) {
     s_inited = true;
     nimble_port_freertos_init(host_task);
     return true;
+}
+
+int ble_core_set_device_name(const char *name) {
+    if(!name || !name[0])return -1;
+    snprintf(s_device_name,sizeof s_device_name,"%s",name);
+    return s_inited?ble_svc_gap_device_name_set(s_device_name):0;
 }

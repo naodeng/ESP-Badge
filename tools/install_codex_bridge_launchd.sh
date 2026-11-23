@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Install a per-user LaunchAgent so the Codex bridge starts at login.
-# Run once from a terminal:  Jarvis_OS/tools/install_codex_bridge_launchd.sh
+# Run once from a terminal:  tools/install_codex_bridge_launchd.sh
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PLIST="$HOME/Library/LaunchAgents/com.jarvisos.codexbridge.plist"

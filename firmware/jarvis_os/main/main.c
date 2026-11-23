@@ -21,6 +21,7 @@
 #include "imu.h"
 #include "identity_ui.h"
 #include "startup.h"
+#include "wifi_service.h"
 #include "watchface.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -101,6 +102,7 @@ void app_main(void) {
     ESP_LOGI(TAG,"startup stage=UI created launcher=%d",launcher_ready);
 
     img_store_face_image();          // 锁外后台预热图片,首次切表盘不阻塞 UI
+    wifi_service_start();            // 启动 Wi-Fi 服务并重连已保存网络，供天气和 Codex bridge 使用
     startup_result_t check=startup_selftest(touch_ready,launcher_ready,first_heartbeat,first_transfer,cover_started_us);
     ESP_LOGI(TAG,"startup core=%s err=%s",startup_problem_name(check.problem),esp_err_to_name(check.error));
     if(check.problem==STARTUP_OK) {
