@@ -1,9 +1,11 @@
 extern "C" {
 #include "app.h"
 #include "esp_err.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
 #include "freertos/task.h"
 #include "imu.h"
 LV_FONT_DECLARE(font_music_cjk_24);
@@ -161,7 +163,8 @@ void app_enter(lv_obj_t* parent) {
     }
   }
 
-  if (s_screen != parent) {
+  const bool entering_new_screen = s_screen != parent;
+  if (entering_new_screen) {
     moto_nav_ui_set_music_font_fallback(&font_music_cjk_24);
     moto_nav_ui_create_in(parent, 0U);
     lv_obj_add_event_cb(parent, page_touch_cb, LV_EVENT_PRESSED, nullptr);
@@ -170,21 +173,6 @@ void app_enter(lv_obj_t* parent) {
     s_screen = parent;
     s_bridge.install_ui_callbacks();
 
-    if (!s_renderer_started) {
-      s_renderer_started = s_bridge.start_renderer();
-    }
-
-    if (!s_demo_task_started &&
-        xTaskCreate(navigation_demo_task, "moto_demo", 6'144, &s_bridge, 2,
-                    nullptr) == pdPASS) {
-      s_demo_task_started = true;
-    }
-
-    if (!s_motion_task_started &&
-        xTaskCreate(motion_heading_task, "moto_heading", 4'096, &s_bridge, 3,
-                    nullptr) == pdPASS) {
-      s_motion_task_started = true;
-    }
   } else {
     s_bridge.install_ui_callbacks();
   }
@@ -204,6 +192,33 @@ void app_enter(lv_obj_t* parent) {
     ESP_LOGE("moto_gps", "BLE navigation service failed: %s",
              esp_err_to_name(transport_result));
   }
+
+  if (entering_new_screen) {
+    if (!s_renderer_started) {
+      s_renderer_started = s_bridge.start_renderer();
+    }
+
+    constexpr UBaseType_t kTaskStackCaps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+    if (!s_demo_task_started) {
+      s_demo_task_started =
+          xTaskCreateWithCaps(navigation_demo_task, "moto_demo", 6'144,
+                              &s_bridge, 2, nullptr, kTaskStackCaps) == pdPASS;
+      if (!s_demo_task_started) {
+        ESP_LOGE("moto_gps", "could not start demo task (6144 B PSRAM stack)");
+      }
+    }
+
+    if (!s_motion_task_started) {
+      s_motion_task_started =
+          xTaskCreateWithCaps(motion_heading_task, "moto_heading", 4'096,
+                              &s_bridge, 3, nullptr, kTaskStackCaps) == pdPASS;
+      if (!s_motion_task_started) {
+        ESP_LOGE("moto_gps",
+                 "could not start motion task (4096 B PSRAM stack)");
+      }
+    }
+  }
+
   moto_nav_ui_set_visible(1U);
   launcher_set_title("MOTO GPS");
 }

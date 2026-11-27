@@ -1282,6 +1282,20 @@ extension ESP32BLECentral: @preconcurrency CBCentralManagerDelegate {
 }
 
 extension ESP32BLECentral: @preconcurrency CBPeripheralDelegate {
+    func peripheral(_ peripheral: CBPeripheral, didModifyServices invalidatedServices: [CBService]) {
+        guard shouldMaintainConnection,
+              !transportTeardownInProgress,
+              peripheral === self.peripheral,
+              invalidatedServices.contains(where: { $0.uuid == Self.serviceUUID })
+        else { return }
+
+        trace("navigation GATT database changed; rediscovering service")
+        clearProtocolState()
+        gattSetupInProgress = true
+        scheduleGattSetupTimeout(for: peripheral)
+        peripheral.discoverServices([Self.serviceUUID])
+    }
+
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         guard shouldMaintainConnection, !transportTeardownInProgress,
               peripheral === self.peripheral else { return }

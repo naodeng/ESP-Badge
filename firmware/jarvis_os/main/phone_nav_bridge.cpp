@@ -8,6 +8,10 @@
 
 #include "moto_board_port.h"
 #include "demo_fixture/jinan_big_data_demo.hpp"
+#ifdef ESP_PLATFORM
+#include "esp_heap_caps.h"
+#include "freertos/idf_additions.h"
+#endif
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "moto_nav_ui.h"
@@ -299,9 +303,19 @@ bool PhoneNavBridge::start_renderer() {
     return true;
   }
   TaskHandle_t created = nullptr;
-  if (xTaskCreate(render_task, "moto_ui_render", 8'192, this, 2,
-                  &created) != pdPASS) {
-    ESP_LOGE(kTag, "could not start coalescing UI renderer");
+  constexpr UBaseType_t kTaskStackCaps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+  if (xTaskCreateWithCaps(render_task, "moto_ui_render", 8'192, this, 2,
+                          &created, kTaskStackCaps) != pdPASS) {
+    constexpr std::uint32_t kInternalMemoryCaps =
+        MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+    ESP_LOGE(kTag,
+             "could not start UI renderer (8192 B PSRAM stack); internal free=%u "
+             "largest=%u psram free=%u",
+             static_cast<unsigned>(
+                 heap_caps_get_free_size(kInternalMemoryCaps)),
+             static_cast<unsigned>(
+                 heap_caps_get_largest_free_block(kInternalMemoryCaps)),
+             static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)));
     return false;
   }
   render_task_handle_.store(created, std::memory_order_release);

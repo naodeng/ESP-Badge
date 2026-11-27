@@ -10,8 +10,20 @@ CONFIG_SPIRAM_SPEED_80M=y
 # 保留小型热对象在内部 RAM；普通分配超过 1KiB 优先用 PSRAM，失败时由 IDF 回退。
 # 显式 INTERNAL/DMA 分配及任务栈不受此阈值影响；保留原 32KiB 内部专用预留池。
 CONFIG_SPIRAM_USE_MALLOC=y
-CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=1024
+# Keep LVGL and small app allocations in PSRAM; explicit internal/DMA users
+# and task stacks continue to request internal memory through ESP-IDF APIs.
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=0
 CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=32768
+# MOTO display/demo/IMU workers use explicit PSRAM task stacks; NimBLE and
+# flash-sensitive system tasks keep their default internal stacks.
+CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM=y
+# Keep Wi-Fi/LwIP allocations in PSRAM where supported so BLE/display DMA RAM
+# remains available for the ESP32-S3 radio and panel.
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+# Weather/Codex use low-rate station traffic; keep RX at the current BA window
+# and cap static TX buffers so the BLE controller has internal DMA headroom.
+CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=6
+CONFIG_ESP_WIFI_STATIC_TX_BUFFER_NUM=8
 
 # 32MB Flash(芯片实际 32MB,镜像头与之匹配)
 CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y
@@ -78,6 +90,11 @@ CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1=n
 CONFIG_BT_ENABLED=y
 # 用 NimBLE 主机(比 Bluedroid 省 RAM),自动关 Bluedroid
 CONFIG_BT_NIMBLE_ENABLED=y
+# NimBLE 主机缓冲使用板载 PSRAM，避免与显示、触摸和应用争用有限的内部 DRAM。
+CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y
+# The device supports one paired phone at a time plus one advertising activity.
+CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1
+CONFIG_BT_CTRL_BLE_MAX_ACT=2
 # 只做外设 + 广播,关掉 central/observer 省内存
 CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=y
 CONFIG_BT_NIMBLE_ROLE_BROADCASTER=y

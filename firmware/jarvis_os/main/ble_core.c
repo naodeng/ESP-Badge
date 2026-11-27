@@ -1,8 +1,11 @@
 // NimBLE 共享核心 —— 见 ble_core.h。
 #include "ble_core.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "nimble/nimble_port.h"
 #include "nimble/nimble_port_freertos.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "host/ble_hs.h"
 #include "host/util/util.h"
 #include "services/gap/ble_svc_gap.h"
@@ -19,11 +22,14 @@ int app_moto_gps_add_ble_gatt(void);
 static bool     s_inited, s_synced;
 static uint8_t  s_addr_type;
 static void   (*s_sync_cb)(uint8_t);
+static StaticSemaphore_t s_sync_signal_storage;
+static SemaphoreHandle_t s_sync_signal;
 static char s_device_name[32]="Jarvis_OS";
 
 static void on_sync(void) {
     ble_hs_id_infer_auto(0, &s_addr_type);
     s_synced = true;
+    if (s_sync_signal) xSemaphoreGive(s_sync_signal);
     if (s_sync_cb) s_sync_cb(s_addr_type);
 }
 static void on_reset(int reason) { ESP_LOGW(TAG, "nimble reset, reason=%d", reason); }
@@ -40,7 +46,24 @@ bool ble_core_start(void (*sync_cb)(uint8_t)) {
         if (s_synced && s_sync_cb) s_sync_cb(s_addr_type);
         return true;
     }
-    if (nimble_port_init() != ESP_OK) { ESP_LOGE(TAG, "nimble_port_init failed"); return false; }
+    const uint32_t controller_caps =
+        MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT | MALLOC_CAP_DMA;
+    const size_t controller_free = heap_caps_get_free_size(controller_caps);
+    const size_t controller_largest =
+        heap_caps_get_largest_free_block(controller_caps);
+    ESP_LOGI(TAG, "BLE controller memory before init: DMA free=%u largest=%u",
+             (unsigned)controller_free, (unsigned)controller_largest);
+    s_sync_signal = xSemaphoreCreateBinaryStatic(&s_sync_signal_storage);
+    if (s_sync_signal == NULL) {
+        ESP_LOGE(TAG, "could not create static BLE sync signal");
+        return false;
+    }
+    if (nimble_port_init() != ESP_OK) {
+        ESP_LOGE(TAG,
+                 "nimble_port_init failed: internal_dma_free=%u largest=%u",
+                 (unsigned)controller_free, (unsigned)controller_largest);
+        return false;
+    }
 
     ble_svc_gap_init();
     ble_svc_gatt_init();
@@ -76,6 +99,13 @@ bool ble_core_start(void (*sync_cb)(uint8_t)) {
     s_inited = true;
     nimble_port_freertos_init(host_task);
     return true;
+}
+
+bool ble_core_wait_synced(uint32_t timeout_ms) {
+    if (s_synced) return true;
+    if (s_sync_signal == NULL) return false;
+    return xSemaphoreTake(s_sync_signal, pdMS_TO_TICKS(timeout_ms)) == pdTRUE ||
+           s_synced;
 }
 
 int ble_core_set_device_name(const char *name) {

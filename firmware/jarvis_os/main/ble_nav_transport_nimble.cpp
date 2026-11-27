@@ -7,15 +7,20 @@
 #include "ble_event_filter.hpp"
 #include "ble_core.h"
 #include "connection_epoch_gate.hpp"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "freertos/idf_additions.h"
 #include "host/ble_gatt.h"
+#include "host/ble_gap.h"
 #include "host/ble_hs.h"
 #include "host/ble_hs_adv.h"
+#include "host/ble_store.h"
 #include "host/ble_uuid.h"
 #include "host/util/util.h"
 #include "os/os_mbuf.h"
 #include "services/gap/ble_svc_gap.h"
+#include "services/gatt/ble_svc_gatt.h"
 
 namespace {
 constexpr char kTag[] = "moto_ble";
@@ -77,10 +82,23 @@ esp_err_t BleNavTransport::start() {
 
   // Jarvis_OS initializes NVS before the UI. Never erase shared NVS here: it
   // also stores brightness, language, pairing bonds, and user configuration.
-  rx_queue_ = xQueueCreate(kRxQueueDepth, sizeof(RxPacket));
-  tx_mutex_ = xSemaphoreCreateMutex();
+  constexpr UBaseType_t kTransportMemoryCaps =
+      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+  rx_queue_ = xQueueCreateWithCaps(kRxQueueDepth, sizeof(RxPacket),
+                                  kTransportMemoryCaps);
+  tx_mutex_ = xSemaphoreCreateMutexWithCaps(kTransportMemoryCaps);
   if (rx_queue_ == nullptr || tx_mutex_ == nullptr) {
-    ESP_LOGE(kTag, "could not allocate BLE queues");
+    ESP_LOGE(kTag, "could not allocate BLE queues: depth=%u packet=%u",
+             static_cast<unsigned>(kRxQueueDepth),
+             static_cast<unsigned>(sizeof(RxPacket)));
+    if (rx_queue_ != nullptr) {
+      vQueueDeleteWithCaps(rx_queue_);
+      rx_queue_ = nullptr;
+    }
+    if (tx_mutex_ != nullptr) {
+      vSemaphoreDeleteWithCaps(tx_mutex_);
+      tx_mutex_ = nullptr;
+    }
     return ESP_ERR_NO_MEM;
   }
 
@@ -90,20 +108,62 @@ esp_err_t BleNavTransport::start() {
     return ESP_FAIL;
   }
 
+  active_instance_ = this;
+  started_ = true;
+  advertising_enabled_.store(false);
+  if (!ble_core_start(host_sync)) {
+    active_instance_ = nullptr;
+    started_ = false;
+    vQueueDeleteWithCaps(rx_queue_);
+    vSemaphoreDeleteWithCaps(tx_mutex_);
+    rx_queue_ = nullptr;
+    tx_mutex_ = nullptr;
+    ESP_LOGE(kTag, "shared NimBLE host failed to start");
+    return ESP_FAIL;
+  }
+
+  // Wait for controller initialization and host synchronization before any
+  // MOTO task asks FreeRTOS for an internal stack.
+  if (!ble_core_wait_synced(3'000U)) {
+    active_instance_ = nullptr;
+    started_ = false;
+    vQueueDeleteWithCaps(rx_queue_);
+    vSemaphoreDeleteWithCaps(tx_mutex_);
+    rx_queue_ = nullptr;
+    tx_mutex_ = nullptr;
+    ESP_LOGE(kTag, "NimBLE host did not synchronize within 3 seconds");
+    return ESP_ERR_TIMEOUT;
+  }
+
+  // The controller needs one large contiguous internal DMA block. Start it
+  // before creating the worker's internal stack so that the stack cannot
+  // fragment that block first.
   if (xTaskCreate(rx_task, "moto_ble_rx", 8192, this, 5,
                   &rx_task_handle_) != pdPASS) {
-    ESP_LOGE(kTag, "could not start BLE protocol worker");
+    constexpr std::uint32_t kInternalMemoryCaps =
+        MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+    ESP_LOGE(kTag,
+             "could not start BLE protocol worker (8192 B); internal free=%u "
+             "largest=%u",
+             static_cast<unsigned>(
+                 heap_caps_get_free_size(kInternalMemoryCaps)),
+             static_cast<unsigned>(
+                 heap_caps_get_largest_free_block(kInternalMemoryCaps)));
+    active_instance_ = nullptr;
+    started_ = false;
+    vQueueDeleteWithCaps(rx_queue_);
+    vSemaphoreDeleteWithCaps(tx_mutex_);
+    rx_queue_ = nullptr;
+    tx_mutex_ = nullptr;
     return ESP_ERR_NO_MEM;
   }
 
-  active_instance_ = this;
-  started_ = true;
   advertising_enabled_.store(true);
   if (!ble_core_start(host_sync)) {
     advertising_enabled_.store(false);
     active_instance_ = nullptr;
     started_ = false;
-    ESP_LOGE(kTag, "shared NimBLE host failed to start");
+    ESP_LOGE(kTag, "shared NimBLE host failed to sync after worker start");
     return ESP_FAIL;
   }
   ESP_LOGI(kTag, "BLE peripheral started; service=%s", moto::ble::kServiceUuid);
@@ -233,10 +293,25 @@ int BleNavTransport::gap_event(ble_gap_event* event, void* argument) {
         self->session_id_.store(0);
         self->connection_epoch_.fetch_add(1);
         ESP_LOGI(kTag,
-                 "iPhone connected; handle=%u encrypted=%u subscribed=%u",
+                 "iPhone connected; handle=%u tx_handle=%u encrypted=%u subscribed=%u",
                  event->connect.conn_handle,
+                 self->tx_value_handle_,
                  self->encrypted_.load() ? 1U : 0U,
                  self->subscribed_.load() ? 1U : 0U);
+        // Secure the link before iOS discovers the encrypted CCCD. Otherwise
+        // CoreBluetooth can fail its first notification-subscription write,
+        // cancel the connection, and retry forever before the protocol starts.
+        if (!self->encrypted_.load()) {
+          const int security_result =
+              ble_gap_security_initiate(event->connect.conn_handle);
+          if (security_result != 0 && security_result != BLE_HS_EALREADY) {
+            ESP_LOGW(kTag, "BLE security start failed: rc=%d",
+                     security_result);
+          } else {
+            ESP_LOGI(kTag, "BLE security procedure started: rc=%d",
+                     security_result);
+          }
+        }
       } else {
         ESP_LOGW(kTag, "connection failed: status=%d",
                  event->connect.status);
@@ -245,8 +320,11 @@ int BleNavTransport::gap_event(ble_gap_event* event, void* argument) {
       return 0;
 
     case BLE_GAP_EVENT_DISCONNECT:
-      ESP_LOGI(kTag, "phone disconnected: reason=%d",
-               event->disconnect.reason);
+      ESP_LOGI(kTag,
+               "phone disconnected: reason=%d (0x%x) encrypted=%u subscribed=%u",
+               event->disconnect.reason, event->disconnect.reason,
+               self->encrypted_.load() ? 1U : 0U,
+               self->subscribed_.load() ? 1U : 0U);
       self->connected_.store(false);
       self->encrypted_.store(false);
       self->subscribed_.store(false);
@@ -258,6 +336,37 @@ int BleNavTransport::gap_event(ble_gap_event* event, void* argument) {
       return 0;
 
     case BLE_GAP_EVENT_SUBSCRIBE: {
+      ESP_LOGI(kTag,
+               "subscription event: attr=%u tx=%u notify=%u->%u indicate=%u->%u reason=%u",
+               event->subscribe.attr_handle, self->tx_value_handle_,
+               event->subscribe.prev_notify, event->subscribe.cur_notify,
+               event->subscribe.prev_indicate, event->subscribe.cur_indicate,
+               event->subscribe.reason);
+      if (event->subscribe.attr_handle != self->tx_value_handle_ &&
+          event->subscribe.reason == BLE_GAP_SUBSCRIBE_REASON_RESTORE &&
+          event->subscribe.cur_notify != 0) {
+        // Old firmware stored the phone's TX CCCD by numeric handle. When
+        // removed GATT services shift that handle, discard only the stale
+        // CCCD row (keep the peer's encryption bond) and ask CoreBluetooth to
+        // invalidate its cached database before it subscribes to the new TX.
+        struct ble_gap_conn_desc peer{};
+        if (ble_gap_conn_find(event->subscribe.conn_handle, &peer) == 0 &&
+            peer.sec_state.bonded != 0) {
+          struct ble_store_key_cccd key{};
+          key.peer_addr = peer.peer_id_addr;
+          key.chr_val_handle = event->subscribe.attr_handle;
+          const int delete_result = ble_store_delete_cccd(&key);
+          if (delete_result != 0 && delete_result != BLE_HS_ENOENT) {
+            ESP_LOGW(kTag, "stale CCCD delete failed: attr=%u rc=%d",
+                     event->subscribe.attr_handle, delete_result);
+          }
+        }
+        ble_svc_gatt_changed(1U, UINT16_MAX);
+        ESP_LOGW(kTag,
+                 "stale bonded TX subscription removed at attr=%u; GATT cache invalidation requested",
+                 event->subscribe.attr_handle);
+        return 0;
+      }
       if (!moto::esp32::is_tx_subscription_event(
               event->subscribe.attr_handle, self->tx_value_handle_)) {
         return 0;
